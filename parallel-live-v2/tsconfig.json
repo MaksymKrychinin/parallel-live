@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "noEmit": true,
+    "strict": true,
+    "target": "es2019",
+    "lib": ["es2019", "dom", "dom.iterable"],
+    "jsx": "react",
+    "moduleResolution": "node",
+    "types": ["react"],
+    "skipLibCheck": true
+  },
+  "include": ["js/**/*.ts", "js/**/*.tsx"]
+}

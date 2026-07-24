@@ -1,0 +1,15 @@
+{
+  "name": "parallel-live-v2",
+  "private": true,
+  "description": "Run `npm run build` to bundle js/main.tsx into dist/bundle.js, then serve the app from any static server.",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "node build.mjs",
+    "build:watch": "node build.mjs --watch"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.31",
+    "esbuild": "^0.28.1",
+    "typescript": "5.4"
+  }
+}

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Parallel Live v2</title>
+<meta name="description" content="Fake livestream recording prop, styled like Instagram Live.">
+<meta name="theme-color" content="#050507">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Static boot splash: React replaces these children on mount
+       (ReactDOM.createRoot(...).render() overwrites #root's contents), so
+       this markup only needs plain CSS, no JS. Covers the gap between
+       first paint and Babel finishing its in-browser compile, during which
+       taps on the gear/controls would otherwise silently do nothing. -->
+  <div id="root">
+    <div id="bootSplash">
+      <div id="bootRing"></div>
+      <div id="bootLabel">Going live…</div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/react@18.2.0/umd/react.development.js"></script>
+  <script src="https://unpkg.com/react-dom@18.2.0/umd/react-dom.development.js"></script>
+  <!-- PeerJS: wraps WebRTC's offer/answer/ICE handshake behind a small
+       Peer/DataConnection API. Its default cloud broker (peerjs.com, a free
+       third-party service) is used only to help two browsers find each
+       other — once connected, stream data flows directly device-to-device
+       over the resulting DataChannel, never through the broker. Only
+       touched when the director taps "Start viewer link", or when a page
+       loads with a `?watch=` link. -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+
+  <!-- The entire app (js/main.tsx and everything it imports), bundled by
+       esbuild — run `npm run build` after editing any js/**.ts(x) file.
+       React/ReactDOM/Peer above stay as externals (CDN UMD globals); the
+       bundle's JSX compiles to plain React.createElement calls. -->
+  <script src="dist/bundle.js"></script>
+</body>
+</html>

@@ -1,0 +1,2769 @@
+/*
+  Shared styling for the React app in js/stream/ and js/director/. This is
+  the single canonical layout — an Instagram-Live-style overlay — there is
+  no variant switching any more; every id below is styled unconditionally.
+
+  Contract notes (kept in sync with SPEC.md):
+
+    .tier-small / .tier-medium / .tier-large
+      added to a donation banner (#donationLayer child) and/or the pinned
+      row appended to #commentsFeed, based on amount (<10 / 10-49 / >=50).
+    .active
+      toggled on .tab buttons inside #intensityTabs / #langTabs /
+      #sectionTabs.
+    .leaving
+      added to a #donationLayer banner to play its exit transition before
+      removal.
+    .comment-enter / .donation-banner-enter
+      entrance animation classes for #commentsFeed / #donationLayer
+      children.
+    .heart-float
+      added to a node in #heartsLayer for the float/fade animation; reads
+      the `--drift` custom property (px) for horizontal drift.
+    .bump
+      restart-able pulse animation for stat counters (viewer/follower/like)
+      — see useBumpCount() in js/stream/LiveOverlay.tsx.
+
+  #balanceBadge, #controls, #battlePanel, #leaderboardPanel,
+  #stagedWatermark, #verifiedBadge, #trendingTag are shown/hidden via the
+  native `hidden` attribute (React `hidden={...}` prop). A plain ID rule
+  here would otherwise beat the UA stylesheet's `[hidden]` default, so
+  `[hidden] { display: none }` is restated for the ones that carry their
+  own unconditional `display: flex` below. #directorPanel is the one
+  exception: it shows/hides via the `.open` class alone (transform +
+  delayed visibility) so it can slide instead of snapping.
+
+  Two decorative full-bleed scrims (`#app::before` for the top, `#app::after`
+  for the bottom third) keep white text legible over bright/light custom
+  backgrounds or camera feeds — see the "scrim" section below. Every
+  purely-decorative floating layer (hearts, confetti, donation banners) and
+  every transient toast keeps `pointer-events: none` on both the container
+  and its children so they never swallow taps meant for real controls
+  underneath.
+*/
+
+:root {
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+
+  --bg: #050507;
+  --panel-bg: #131019;
+  --fg: #fff;
+  --fg-dim: rgba(255, 255, 255, .68);
+  --chip-bg: rgba(18, 16, 22, .4);
+  --line: rgba(255, 255, 255, .14);
+
+  /* Instagram's signature story-ring gradient (yellow -> orange -> pink -> purple -> blue) */
+  --ig-ring: linear-gradient(135deg, #feda75, #fa7e1e, #d62976, #962fbf, #4f5bd5);
+  --ig-live: linear-gradient(135deg, #d62976, #962fbf);
+
+  --accent-1: #7c3aed;
+  --accent-2: #ec4899;
+  --live-red: #ff3b5c;
+  --gold: #ffd166;
+
+  --tier-small-bg: rgba(255, 255, 255, .16);
+  --tier-medium-bg: linear-gradient(135deg, #ff9f43, #ffcf5c);
+  --tier-large-bg: linear-gradient(135deg, #ff3b5c, #ffd166 50%, #7c3aed);
+
+  --chip-shadow: 0 4px 16px rgba(0, 0, 0, .28);
+
+  --z-bg: 0;
+  --z-scrim: 5;
+  --z-chrome: 10;
+  --z-hearts: 20;
+  --z-gifts: 21;
+  --z-donation: 22;
+  --z-controls: 30;
+  --z-panel: 40;
+  --z-toast: 45;
+
+  --rail-w: 3.6rem;
+  --tap-min: 2.75rem; /* ~44px — comfortable minimum touch target */
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  overscroll-behavior: none;
+}
+
+body {
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+input, textarea { user-select: text; }
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform .12s ease;
+}
+
+button:active { transform: scale(.93); }
+
+input { font: inherit; color: inherit; }
+
+/* ---------- app shell ---------- */
+
+#app {
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+  isolation: isolate;
+}
+
+#app:fullscreen, #app:-webkit-full-screen {
+  width: 100%;
+  height: 100%;
+}
+
+/* This is a phone-shaped app: every measurement assumes a mobile-width
+   viewport. Opened directly in a wide desktop browser window (rather than
+   on an actual phone, or a narrow one), everything full-width (tabs,
+   buttons, the top HUD row) stretches edge-to-edge and looks like giant
+   disproportionate bars next to small fixed-size icons/text. Real phones
+   never hit this media query; on anything wider, center a fixed
+   phone-width frame instead of stretching. #app:fullscreen still ignores
+   this (the fullscreen pseudo-class rule above wins), so "make me
+   full-bleed for recording" still works from a wide browser window too. */
+@media (min-width: 560px) {
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #000;
+  }
+
+  #app {
+    width: 430px;
+    height: min(100dvh, 932px);
+    border-radius: 2.5rem;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 30px 80px rgba(0, 0, 0, .6);
+  }
+}
+
+/* Top scrim: keeps the host chip / goal bar legible over a bright custom
+   background or camera feed. Decorative only — never intercepts taps. */
+#app::before {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; top: 0;
+  height: 22%;
+  z-index: var(--z-scrim);
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, .45), rgba(0, 0, 0, 0));
+}
+
+/* Bottom scrim: a vertical gradient overlay (transparent -> black) behind
+   the bottom third of the screen so comments/composer stay legible over
+   any background, matching Instagram Live's own scrim. Decorative only. */
+#app::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 42%;
+  z-index: var(--z-scrim);
+  pointer-events: none;
+  background: linear-gradient(to top, rgba(0, 0, 0, .72), rgba(0, 0, 0, 0));
+}
+
+#videoBg {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-bg);
+  overflow: hidden;
+  background: #000;
+}
+
+#cameraFeed {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+  background: #000;
+}
+
+#customBgImage,
+#customBgVideo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
+}
+
+#gradientBg {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(120deg, #1b0f3a, #4a1942, #16213f, #3a0f52);
+  background-size: 300% 300%;
+  animation: gradientShift 18s ease infinite;
+}
+
+@keyframes gradientShift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+/* ---------- top chrome ----------
+   One real flex column (#topChrome) holding the host row, goal bar, stats
+   row, and battle panel in normal document flow — each used to be
+   independently `position: absolute` with a hand-guessed `top` offset,
+   which let a variable-height leaderboard collide with the battle panel
+   below it and left near-zero clearance between the host row and the goal
+   bar. Stacking them for real means the next element always starts below
+   whatever height the previous one actually rendered at. */
+
+#topChrome {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  z-index: var(--z-chrome);
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  padding: calc(var(--safe-t) + .6rem) calc(var(--safe-r) + .6rem) 0 calc(var(--safe-l) + .6rem);
+}
+
+#liveOverlay {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+#hostChip {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  background: rgba(18, 16, 22, .35);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-radius: 999px;
+  padding: .2rem .7rem .2rem .2rem;
+  max-width: 52vw;
+  box-shadow: var(--chip-shadow);
+}
+
+/* Instagram's signature gradient "story ring" around the live host avatar */
+#avatarEmoji {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.1rem;
+  height: 2.1rem;
+  font-size: 1rem;
+  border-radius: 50%;
+  flex: none;
+  background:
+    linear-gradient(var(--bg), var(--bg)) padding-box,
+    var(--ig-ring) border-box;
+  border: 2px solid transparent;
+}
+
+#hostMeta {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+  min-width: 0;
+  gap: .05rem;
+}
+
+.hostNameRow {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+  min-width: 0;
+}
+
+#hostName {
+  font-size: .82rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#verifiedBadge {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+  background: #3897f0;
+  color: #fff;
+  font-size: .6rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+#verifiedBadge[hidden] { display: none; }
+
+/* Flows as a normal sibling in #liveOverlay's flex row (between the host
+   chip and the follower/viewer chips) rather than being absolutely
+   centered — centering it over the whole row let it overlap a long
+   streamer name in the host chip, since that chip's max-width (52vw) can
+   reach past screen center. */
+#trendingTag {
+  flex: none;
+  background: linear-gradient(135deg, #ff512f, #f09819);
+  color: #fff;
+  font-size: .62rem;
+  font-weight: 700;
+  padding: .25rem .55rem;
+  border-radius: 999px;
+  box-shadow: 0 4px 14px rgba(240, 152, 25, .4);
+  animation: trendingPulse 1.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+#trendingTag[hidden] { display: none; }
+
+@keyframes trendingPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06); }
+}
+
+/* Small red "LIVE" pill, tight beside the host name — Instagram's own
+   badge is a compact rounded rectangle with a subtle brand gradient. */
+#liveBadge {
+  align-self: flex-start;
+  font-size: .6rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  background: var(--ig-live);
+  color: #fff;
+  padding: .08rem .38rem;
+  border-radius: .3rem;
+}
+
+.liveRow {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+}
+
+#sessionTimer {
+  font-size: .62rem;
+  font-weight: 600;
+  color: var(--fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* In-browser clip recording indicator — flows as a normal sibling inside
+   #hostMeta's flex column (same reasoning as everything else in #topChrome:
+   real document flow, no hand-guessed absolute offset), only rendered while
+   state.isRecording is true so it takes zero space otherwise. */
+.recIndicator {
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+  font-size: .62rem;
+  font-weight: 700;
+  color: #ff4d4d;
+  font-variant-numeric: tabular-nums;
+}
+
+.recDot {
+  width: .45rem;
+  height: .45rem;
+  border-radius: 50%;
+  background: #ff4d4d;
+  animation: recPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes recPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .35; }
+}
+
+#viewerChip,
+#followerChip {
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+  background: var(--chip-bg);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-radius: 999px;
+  padding: .4rem .7rem;
+  font-size: .78rem;
+  font-weight: 600;
+  flex: none;
+  box-shadow: var(--chip-shadow);
+}
+
+.followIcon { font-size: .78rem; opacity: .85; }
+
+.eyeIcon {
+  display: inline-flex;
+  flex: none;
+  color: currentColor;
+  opacity: .85;
+}
+
+#closeBtn {
+  width: var(--tap-min);
+  height: var(--tap-min);
+  flex: none;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--chip-bg);
+  border-radius: 50%;
+  font-size: .95rem;
+  box-shadow: var(--chip-shadow);
+}
+
+#goalBar {
+  /* position: relative (not the old `absolute`) is load-bearing: #goalFill
+     is `position: absolute; inset: 0 auto 0 0`, which needs #goalBar to be
+     a positioned ancestor or it escapes to the next one up (#topChrome/
+     #app) and renders as a giant edge-to-edge box instead of the bar's
+     fill. This was the actual bug behind the huge purple/pink blob. */
+  position: relative;
+  flex: none;
+  height: 1.4rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .14);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  box-shadow: var(--chip-shadow);
+}
+
+#goalFill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  background: linear-gradient(90deg, var(--accent-1), var(--accent-2));
+  border-radius: inherit;
+  transition: width .6s ease;
+}
+
+#goalLabel {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  text-align: center;
+  font-size: .68rem;
+  font-weight: 700;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .6);
+}
+
+#balanceBadge {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  background: var(--chip-bg);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-radius: .8rem;
+  padding: .35rem .6rem;
+  box-shadow: var(--chip-shadow);
+}
+
+#balanceBadge .label {
+  font-size: .6rem;
+  opacity: .7;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+}
+
+#balanceValue {
+  font-size: .9rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- battle / PK mode ---------- */
+
+#battlePanel[hidden],
+#leaderboardPanel[hidden],
+#stagedWatermark[hidden] {
+  display: none;
+}
+
+#battlePanel {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  background: var(--chip-bg);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-radius: 1rem;
+  padding: .5rem .65rem;
+  box-shadow: var(--chip-shadow);
+}
+
+.battleSide {
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+  font-size: .7rem;
+  font-weight: 700;
+  min-width: 0;
+}
+
+.battleSide.opp { flex-direction: row-reverse; }
+
+.battleSide span:first-child { font-size: 1rem; flex: none; }
+
+.battleSide span:nth-child(2) {
+  max-width: 5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#battleMeter {
+  flex: 1;
+  height: .5rem;
+  border-radius: 999px;
+  background: rgba(255, 99, 146, .5);
+  overflow: hidden;
+}
+
+#battleMeterFill {
+  height: 100%;
+  width: 50%;
+  background: linear-gradient(90deg, var(--accent-1), #4fd1c5);
+  transition: width .5s ease;
+}
+
+/* ---------- top donor leaderboard ---------- */
+
+/* #statsRow puts the leaderboard and balance badge on one flex row
+   (space-between) so the balance badge sits at the row's right edge
+   without needing its own absolute right offset, and so the row's actual
+   height — not a guessed constant — is what #battlePanel stacks below. */
+#statsRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: .5rem;
+}
+
+#leaderboardPanel {
+  flex: 0 1 auto;
+  max-width: 45vw;
+  max-height: 6.5rem;
+  overflow-y: auto;
+  scrollbar-width: none;
+  background: var(--chip-bg);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-radius: .9rem;
+  padding: .45rem .65rem;
+  box-shadow: var(--chip-shadow);
+}
+
+#leaderboardPanel::-webkit-scrollbar { display: none; }
+
+.lbTitle {
+  font-size: .6rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  opacity: .7;
+  margin-bottom: .2rem;
+}
+
+#leaderboardList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: .15rem;
+}
+
+#leaderboardList li {
+  display: flex;
+  justify-content: space-between;
+  gap: .6rem;
+  font-size: .72rem;
+  font-weight: 600;
+}
+
+#leaderboardList .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#leaderboardList .amt { color: var(--gold); flex: none; }
+
+/* ---------- recording-safe watermark ---------- */
+
+#stagedWatermark {
+  position: absolute;
+  right: calc(var(--safe-r) + .5rem);
+  bottom: calc(var(--safe-b) + .5rem);
+  z-index: var(--z-chrome);
+  font-size: .58rem;
+  font-weight: 700;
+  letter-spacing: .04em;
+  color: rgba(255, 255, 255, .55);
+  background: rgba(0, 0, 0, .35);
+  padding: .2rem .45rem;
+  border-radius: .3rem;
+  pointer-events: none;
+}
+
+/* ---------- side rail (heart / gift / share) ----------
+   Anchored bottom-right, just above the comment composer — matches
+   Instagram Live's own cluster of action icons next to the input row,
+   not a TikTok-style rail running down the middle of the screen. */
+
+#sideRail {
+  position: absolute;
+  right: calc(var(--safe-r) + .5rem);
+  bottom: calc(var(--safe-b) + 4.6rem);
+  z-index: var(--z-chrome);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .7rem;
+}
+
+.railBtn {
+  width: var(--tap-min);
+  height: var(--tap-min);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .38);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .1rem;
+  font-size: 1.3rem;
+  box-shadow: var(--chip-shadow);
+}
+
+#heartCount { font-size: .58rem; font-weight: 700; }
+
+/* ---------- floating layers (decorative — never intercept taps) ---------- */
+
+#heartsLayer {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-hearts);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+#heartsLayer > * {
+  position: absolute;
+  left: 50%;
+  bottom: 15%;
+  font-size: 1.5rem;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+@keyframes heartFloat {
+  0% { opacity: 0; transform: translate(-50%, 0) scale(.5); }
+  12% { opacity: 1; transform: translate(calc(-50% + var(--drift, 0px) * .3), -20%) scale(1); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--drift, 0px)), -420%) scale(1.15); }
+}
+
+.heart-float { animation: heartFloat 2s ease-out both; }
+
+/* ---------- flying gifts — distinct from the plain heart-float above and
+   from the cash donation banners below: bigger, tiered, name-labelled, and
+   flies with a scale-up-then-settle flourish instead of a plain drift. ---- */
+
+#giftsLayer {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-gifts);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.flyingGift {
+  position: absolute;
+  left: var(--x, 50%);
+  bottom: 12%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .1rem;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.flyingGift .giftEmoji { font-size: 1.7rem; filter: drop-shadow(0 2px 6px rgba(0, 0, 0, .35)); }
+
+.flyingGift .giftName {
+  font-size: .58rem;
+  font-weight: 700;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .6);
+  white-space: nowrap;
+}
+
+@keyframes giftFly {
+  0% { opacity: 0; transform: translate(-50%, 0) scale(.4); }
+  10% { opacity: 1; transform: translate(-50%, -10%) scale(1.25); }
+  22% { transform: translate(calc(-50% + var(--drift, 0px) * .2), -30%) scale(1); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--drift, 0px)), -380%) scale(1.05); }
+}
+
+.gift-fly { animation: giftFly var(--dur, 2.6s) cubic-bezier(.22, .9, .3, 1) both; }
+
+/* Bigger/rarer gifts read as more dramatic: larger scale and a soft glow,
+   escalating common -> rare -> epic. */
+.gift-common .giftEmoji { font-size: 1.6rem; }
+
+.gift-rare .giftEmoji { font-size: 2rem; filter: drop-shadow(0 2px 8px rgba(255, 215, 100, .55)); }
+
+.gift-epic .giftEmoji {
+  font-size: 2.5rem;
+  filter: drop-shadow(0 0 10px rgba(236, 72, 153, .7)) drop-shadow(0 2px 8px rgba(0, 0, 0, .4));
+}
+
+.gift-epic .giftName { font-size: .66rem; }
+
+#confettiLayer {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-donation);
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.confettiPiece {
+  position: absolute;
+  top: -8%;
+  left: var(--x, 50%);
+  width: .5rem;
+  height: .9rem;
+  background: var(--c, var(--gold));
+  opacity: .95;
+  pointer-events: none;
+  animation: confettiFall var(--dur, 2.4s) linear both;
+}
+
+@keyframes confettiFall {
+  0% { transform: translateY(0) translateX(0) rotate(0deg); opacity: 1; }
+  100% { transform: translateY(120dvh) translateX(var(--drift, 0px)) rotate(var(--rot, 540deg)); opacity: .3; }
+}
+
+@keyframes bumpPulse {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.22); }
+  100% { transform: scale(1); }
+}
+
+.bump { animation: bumpPulse .35s ease; display: inline-block; }
+
+#donationLayer {
+  position: absolute;
+  left: .6rem; right: .6rem;
+  top: 20%;
+  z-index: var(--z-donation);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .4rem;
+  pointer-events: none;
+}
+
+#donationLayer > * {
+  max-width: 100%;
+  padding: .5rem 1rem;
+  border-radius: 1rem;
+  background: var(--tier-small-bg);
+  color: #fff;
+  font-weight: 700;
+  font-size: .85rem;
+  text-align: center;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .35);
+  animation: donationBannerEnter .45s cubic-bezier(.34, 1.56, .64, 1) both;
+  pointer-events: none;
+}
+
+/* banner markup is icon/name/amt spans with no whitespace between them */
+#donationLayer .icon,
+#donationLayer .name {
+  margin-right: .3em;
+}
+
+#donationLayer > *.leaving {
+  animation: none;
+  transition: opacity .4s ease, transform .4s ease;
+  opacity: 0;
+  transform: translateY(-10px) scale(.95);
+}
+
+#donationLayer > .tier-medium {
+  background: var(--tier-medium-bg);
+  color: #221100;
+  font-size: .95rem;
+  box-shadow: 0 6px 22px rgba(255, 159, 67, .45);
+}
+
+#donationLayer > .tier-large {
+  background: var(--tier-large-bg);
+  background-size: 200% 200%;
+  color: #fff;
+  font-size: 1.1rem;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, .5), 0 8px 30px rgba(236, 72, 153, .55);
+  animation: donationBannerEnter .45s cubic-bezier(.34, 1.56, .64, 1) both,
+             tierLargeShimmer 2.2s ease infinite;
+}
+
+#donationLayer > .raidBanner {
+  background: linear-gradient(135deg, #2563eb, #22d3ee);
+  color: #fff;
+}
+
+@keyframes tierLargeShimmer {
+  0%, 100% { background-position: 0% 50%; transform: scale(1); }
+  50% { background-position: 100% 50%; transform: scale(1.03); }
+}
+
+@keyframes donationBannerEnter {
+  0% { opacity: 0; transform: translateY(-16px) scale(.92); }
+  60% { opacity: 1; transform: translateY(2px) scale(1.02); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.donation-banner-enter { animation: donationBannerEnter .45s cubic-bezier(.34, 1.56, .64, 1) both; }
+
+/* ---------- pinned top-donor bar (Twitch/YouTube "pinned message"
+   convention) — reinforces the leaderboard without opening a separate
+   panel. Rendered as a sibling ABOVE #commentsFeed (not inside its
+   scrolling/masked box — #commentsFeed's own mask-image fades its top
+   ~2.2rem, which would make a pinned child there fade along with it), fixed
+   just above #commentsFeed's own max possible height (32dvh) so the two can
+   never overlap regardless of how many comment rows are currently in
+   #commentsFeed. #app is this element's nearest positioned ancestor
+   (position: relative, set in the "app shell" rule above) — same
+   containing-block reasoning called out in SPEC.md's goalBar gotcha note. */
+
+#pinnedDonorBar {
+  position: absolute;
+  left: .6rem;
+  right: calc(var(--rail-w) + .3rem);
+  bottom: calc(var(--safe-b) + 4.7rem + 32dvh + .3rem);
+  z-index: var(--z-chrome);
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+  max-width: 92%;
+  width: fit-content;
+  padding: .4rem .75rem;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(255, 199, 44, .4), rgba(255, 159, 67, .3));
+  border: 1px solid rgba(255, 209, 102, .6);
+  box-shadow: var(--chip-shadow);
+  font-size: .76rem;
+  color: #fff;
+  pointer-events: none;
+}
+
+.pinnedDonorName { font-weight: 700; }
+.pinnedDonorTotal { font-weight: 700; color: #ffe08a; }
+
+/* ---------- comments feed: translucent pill/bubble rows, Instagram-style ---------- */
+
+#commentsFeed {
+  position: absolute;
+  left: .6rem;
+  right: calc(var(--rail-w) + .3rem);
+  /* Must include --safe-b: #bottomBar's own height grows by the safe-area
+     bottom inset (home-indicator devices), so a fixed offset here left the
+     composer bar overlapping the last comment rows on those phones. */
+  bottom: calc(var(--safe-b) + 4.7rem);
+  max-height: 32dvh;
+  z-index: var(--z-chrome);
+  display: flex;
+  flex-direction: column;
+  gap: .4rem;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 1rem .1rem .5rem;
+  /* fade the oldest (topmost) rows for legibility, like a real chat overlay */
+  mask-image: linear-gradient(to bottom, transparent, black 2.2rem);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 2.2rem);
+}
+
+#commentsFeed::-webkit-scrollbar { display: none; }
+
+#commentsFeed > * {
+  display: flex;
+  align-items: center;
+  max-width: 92%;
+  padding: .4rem .7rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, .4);
+  font-size: .82rem;
+  line-height: 1.3;
+  word-break: break-word;
+  animation: commentEnter .25s ease-out both;
+}
+
+/* small colored avatar circle before each commenter's name, Instagram-style */
+.commentAvatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.3rem;
+  height: 1.3rem;
+  border-radius: 50%;
+  background: var(--user-color, var(--accent-1));
+  color: #fff;
+  font-size: .58rem;
+  font-weight: 700;
+  margin-right: .4em;
+}
+
+#commentsFeed .name { font-weight: 700; margin-right: .35em; flex: none; }
+#commentsFeed .text { min-width: 0; }
+
+#commentsFeed > .tier-small,
+#commentsFeed > .tier-medium,
+#commentsFeed > .tier-large {
+  font-weight: 700;
+  background: rgba(255, 159, 67, .35);
+  border: 1px solid rgba(255, 209, 102, .5);
+}
+
+#commentsFeed > .tier-large { background: rgba(124, 58, 237, .45); border-color: rgba(255, 255, 255, .5); }
+
+#commentsFeed > .raid {
+  font-weight: 700;
+  background: rgba(37, 99, 235, .35);
+  border: 1px solid rgba(34, 211, 238, .5);
+}
+
+#commentsFeed > .hostReply {
+  font-style: italic;
+  background: rgba(124, 58, 237, .3);
+  border: 1px solid rgba(236, 72, 153, .4);
+}
+
+@keyframes commentEnter {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.comment-enter { animation: commentEnter .25s ease-out both; }
+
+/* ---------- bottom bar: inert composer pill + gift button ---------- */
+
+#bottomBar {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  z-index: var(--z-chrome);
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  /* #sideRail sits well above this bar (bottom: safe-b + 4.6rem), not
+     beside it, so there's no need to reserve --rail-w of right padding
+     here — that was needlessly narrowing the composer input. */
+  padding: .6rem calc(var(--safe-r) + .6rem) calc(var(--safe-b) + .9rem) calc(var(--safe-l) + .6rem);
+  background: transparent;
+}
+
+#fakeInput {
+  flex: 1;
+  min-width: 0;
+  background: rgba(255, 255, 255, .1);
+  border: 1.5px solid rgba(255, 255, 255, .5);
+  border-radius: 999px;
+  padding: .6rem .95rem;
+  font-size: .85rem;
+  color: #fff;
+}
+
+#fakeInput::placeholder { color: rgba(255, 255, 255, .75); }
+#fakeInput:disabled { opacity: 1; -webkit-text-fill-color: #fff; cursor: default; }
+
+#fakeGiftBtn {
+  width: var(--tap-min);
+  height: var(--tap-min);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.2rem;
+  flex: none;
+  box-shadow: var(--chip-shadow);
+}
+
+#controls {
+  position: absolute;
+  right: calc(var(--safe-r) + .6rem);
+  bottom: calc(var(--safe-b) + 4.6rem);
+  z-index: var(--z-controls);
+  display: flex;
+  flex-direction: column;
+  gap: .6rem;
+}
+
+.ctrlBtn {
+  width: var(--tap-min);
+  height: var(--tap-min);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, .4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.1rem;
+  box-shadow: var(--chip-shadow);
+}
+
+/* #recordBtn while actively recording — red glow + soft pulse so it reads
+   clearly as "capturing right now" alongside the REC indicator up top. */
+.ctrlBtn.recording {
+  background: rgba(255, 77, 77, .35);
+  box-shadow: 0 0 0 2px rgba(255, 77, 77, .55), var(--chip-shadow);
+  animation: recBtnPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes recBtnPulse {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(255, 77, 77, .55), var(--chip-shadow); }
+  50% { box-shadow: 0 0 0 4px rgba(255, 77, 77, .3), var(--chip-shadow); }
+}
+
+/* Visual dot stays small/dim (deliberately unobtrusive during a real
+   recording), but the actual tap target is padded out to --tap-min so it's
+   still comfortably tappable when you need to bring controls back. */
+#reopenDot {
+  position: absolute;
+  right: calc(var(--safe-r) + .2rem);
+  bottom: calc(var(--safe-b) + .7rem);
+  z-index: var(--z-controls);
+  width: var(--tap-min);
+  height: var(--tap-min);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#reopenDot::after {
+  content: "";
+  width: .6rem;
+  height: .6rem;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .35);
+}
+
+/* native `hidden` must win: a plain ID rule setting `display` (below)
+   outranks the UA stylesheet's [hidden]{display:none}, so it has to be
+   restated here with higher specificity. */
+#balanceBadge[hidden],
+#controls[hidden] {
+  display: none;
+}
+
+/* ---------- director panel ---------- */
+
+#directorPanel {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  z-index: var(--z-panel);
+  max-height: 78dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel-bg);
+  border-radius: 1.1rem 1.1rem 0 0;
+  box-shadow: 0 -8px 30px rgba(0, 0, 0, .5);
+  padding-bottom: var(--safe-b);
+  transform: translateY(100%);
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform .32s cubic-bezier(.34, 1.56, .64, 1), visibility 0s linear .32s;
+}
+
+#directorPanel.open {
+  transform: translateY(0);
+  visibility: visible;
+  pointer-events: auto;
+  transition: transform .32s cubic-bezier(.34, 1.56, .64, 1);
+}
+
+#panelHandle {
+  width: 2.6rem;
+  height: .3rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .25);
+  margin: .6rem auto .2rem;
+  flex: none;
+}
+
+#panelTop {
+  flex: none;
+  padding: 0 1rem .6rem;
+  display: flex;
+  flex-direction: column;
+  gap: .6rem;
+}
+
+.quickStart {
+  background: linear-gradient(135deg, #ff7a18, #ec4899 55%, #7c3aed);
+  background-size: 200% 200%;
+  border: none;
+  color: #fff;
+  animation: quickStartGlow 3s ease infinite;
+}
+
+@keyframes quickStartGlow {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+#sectionTabs {
+  flex: none;
+  margin: 0 1rem .5rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-wrap: nowrap;
+}
+
+#sectionTabs::-webkit-scrollbar { display: none; }
+
+#sectionTabs .tab {
+  flex: none;
+  min-width: 4.6rem;
+  white-space: nowrap;
+}
+
+#panelScroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: .4rem 1rem 1rem;
+}
+
+.panelSection {
+  display: none;
+  flex-direction: column;
+  gap: .9rem;
+}
+
+.panelSection.active { display: flex; }
+
+.inlineSwitch { flex: none; white-space: nowrap; }
+
+#cleanModeRow {
+  flex: none;
+  padding: .7rem 1rem calc(var(--safe-b) + .7rem);
+  border-top: 1px solid var(--line);
+}
+
+.row { display: flex; gap: .6rem; }
+
+.row label {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+  font-size: .72rem;
+  color: var(--fg-dim);
+}
+
+.row label input,
+.row select {
+  background: rgba(255, 255, 255, .08);
+  border: 1px solid var(--line);
+  border-radius: .55rem;
+  padding: .6rem .6rem;
+  font-size: .85rem;
+  color: var(--fg);
+  min-height: var(--tap-min);
+}
+
+.row select {
+  flex: 1;
+  width: 100%;
+}
+
+.row select option { color: #000; }
+
+.row label input[type="range"] {
+  padding: 0;
+  min-height: 1.4rem;
+  accent-color: var(--accent-1);
+}
+
+.row label input[type="file"] {
+  padding: .4rem .4rem;
+  font-size: .72rem;
+}
+
+.row label input[type="file"]::file-selector-button {
+  font: inherit;
+  color: inherit;
+  background: rgba(255, 255, 255, .12);
+  border: 0;
+  border-radius: .4rem;
+  padding: .4rem .5rem;
+  margin-right: .5rem;
+}
+
+.row.tabs { gap: .4rem; }
+
+.tab {
+  flex: 1;
+  min-height: var(--tap-min);
+  padding: .5rem .4rem;
+  border-radius: .6rem;
+  background: rgba(255, 255, 255, .06);
+  font-size: .78rem;
+  font-weight: 600;
+  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tab.active {
+  background: linear-gradient(135deg, var(--accent-1), var(--accent-2));
+  color: #fff;
+}
+
+.row.toggles { flex-direction: column; gap: .65rem; }
+
+.switch {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  font-size: .82rem;
+  min-height: var(--tap-min);
+}
+
+.switch input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 2.35rem;
+  height: 1.35rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .18);
+  position: relative;
+  cursor: pointer;
+  transition: background .25s ease;
+}
+
+.switch input[type="checkbox"]::before {
+  content: "";
+  position: absolute;
+  top: .15rem;
+  left: .15rem;
+  width: 1.05rem;
+  height: 1.05rem;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .4);
+  transition: transform .25s cubic-bezier(.34, 1.56, .64, 1);
+}
+
+.switch input[type="checkbox"]:checked {
+  background: linear-gradient(135deg, var(--accent-1), var(--accent-2));
+}
+
+.switch input[type="checkbox"]:checked::before {
+  transform: translateX(1rem);
+}
+
+.row.triggers { flex-wrap: wrap; gap: .5rem; }
+
+.trigBtn {
+  flex: 1;
+  min-width: 4rem;
+  min-height: var(--tap-min);
+  padding: .55rem .4rem;
+  border-radius: .6rem;
+  background: rgba(255, 255, 255, .08);
+  border: 1px solid var(--line);
+  font-weight: 700;
+  font-size: .85rem;
+  text-align: center;
+}
+
+.trigBtn.danger { background: rgba(255, 59, 92, .18); border-color: rgba(255, 59, 92, .5); color: #ffb3c1; }
+
+.fullBtn {
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: .75rem;
+  border-radius: .7rem;
+  font-weight: 700;
+  font-size: .88rem;
+  text-align: center;
+  background: rgba(255, 255, 255, .08);
+  border: 1px solid var(--line);
+}
+
+.fullBtn.primary { background: linear-gradient(135deg, var(--accent-1), var(--accent-2)); border: none; }
+.fullBtn.danger { background: rgba(255, 59, 92, .18); border: 1px solid rgba(255, 59, 92, .5); color: #ffb3c1; }
+
+/* ---------- day streak readout (director panel, More section) — light
+   touch, just the number, no achievements/badges system ---------- */
+.streakReadout {
+  display: block;
+  font-size: .82rem;
+  font-weight: 600;
+  color: var(--fg-dim);
+  padding: .2rem 0;
+}
+
+/* ---------- status toast (camera/permission diagnostics) ---------- */
+
+.statusToast {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-b) + 5.4rem);
+  transform: translate(-50%, 10px);
+  z-index: var(--z-toast);
+  /* Explicit fit-content width, not just max-width: an absolutely
+     positioned block with only `left` set (no `right`) should
+     shrink-to-fit by spec, but this is cheap insurance against any
+     engine that instead stretches it to the containing block's full
+     width when width is left implicit. */
+  width: fit-content;
+  max-width: min(86vw, 22rem);
+  background: rgba(20, 16, 26, .94);
+  color: #fff;
+  font-size: .82rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  padding: .7rem 1rem;
+  border-radius: .8rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .25s ease, transform .25s ease;
+}
+
+.statusToast.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* ---------- accessibility ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .001ms !important;
+  }
+}
+
+/* ---------- connection indicator (small flavor detail next to #liveBadge) ---------- */
+
+.connectionIndicator {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1px;
+  height: .5rem;
+}
+
+.connectionBar {
+  width: 2px;
+  border-radius: 1px;
+  background: rgba(255, 255, 255, .25);
+}
+
+.connectionBar:nth-child(1) { height: 35%; }
+.connectionBar:nth-child(2) { height: 65%; }
+.connectionBar:nth-child(3) { height: 100%; }
+
+.connectionIndicator.quality-good .connectionBar.lit { background: #2ecc71; }
+.connectionIndicator.quality-fair .connectionBar.lit { background: #f5a623; }
+
+/* ---------- follow toast (new-follower banner, distinct from #statusToast) ---------- */
+
+.followToast {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--safe-t) + 3.8rem);
+  transform: translate(-50%, -10px);
+  z-index: var(--z-toast);
+  /* See .statusToast's comment above — same shrink-to-fit hardening. */
+  width: fit-content;
+  max-width: min(86vw, 22rem);
+  background: linear-gradient(135deg, rgba(124, 58, 237, .92), rgba(236, 72, 153, .92));
+  color: #fff;
+  font-size: .78rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  padding: .55rem .9rem;
+  border-radius: .8rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .25s ease, transform .25s ease;
+}
+
+.followToast.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* ---------- join toast ("viewer joined", distinct from #statusToast AND
+   #followToast — see SPEC.md) ----------
+   Positioned lower than .followToast (top: safe-t + 3.8rem) so the two can
+   never visually collide even if both happen to be visible at once — this
+   one sits further down, still comfortably inside the top scrim's ~22%
+   coverage band. Muted/blue-ish tint (vs. followToast's purple-pink
+   gradient and statusToast's plain dark card) keeps all three toasts
+   visually distinguishable at a glance. */
+
+.joinToast {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--safe-t) + 7.2rem);
+  transform: translate(-50%, -10px);
+  z-index: var(--z-toast);
+  width: fit-content;
+  max-width: min(86vw, 22rem);
+  background: rgba(37, 99, 235, .85);
+  color: #fff;
+  font-size: .76rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  padding: .5rem .85rem;
+  border-radius: .8rem;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .25s ease, transform .25s ease;
+}
+
+.joinToast.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+/* =================================================================
+   v2 feature additions: comment badges, milestone banners, timed
+   battle rounds. New elements only — no base rules are overridden
+   except #battlePanel gaining a positioning context for the result
+   flash overlay.
+   ================================================================= */
+
+/* MOD/VIP chips on ambient commenters */
+.commentBadge {
+  flex: none;
+  margin-right: .35em;
+  padding: .05rem .3rem;
+  border-radius: .35rem;
+  font-size: .55rem;
+  font-weight: 800;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.commentBadge.mod { background: #16a34a; color: #fff; }
+.commentBadge.vip { background: linear-gradient(135deg, #f59e0b, #fbbf24); color: #431407; }
+
+/* gold milestone banner in the donation layer */
+#donationLayer > .milestoneBanner {
+  background: linear-gradient(135deg, #b45309, #fbbf24);
+  color: #fff;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, .4), 0 8px 26px rgba(251, 191, 36, .5);
+}
+
+/* timed battle rounds: countdown chip above the meter, WIN/LOSE flash */
+#battlePanel { position: relative; }
+
+#battleCenter {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: .2rem;
+}
+
+#battleCenter #battleMeter { flex: none; }
+
+#battleTimer {
+  text-align: center;
+  font-size: .6rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  opacity: .85;
+}
+
+#battleResult {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 1rem;
+  font-size: .95rem;
+  font-weight: 800;
+  color: #fff;
+  animation: battleResultPop .5s cubic-bezier(.34, 1.56, .64, 1) both;
+  pointer-events: none;
+}
+#battleResult.win { background: linear-gradient(135deg, rgba(22, 163, 74, .92), rgba(74, 222, 128, .92)); }
+#battleResult.lose { background: linear-gradient(135deg, rgba(190, 18, 60, .92), rgba(244, 63, 94, .92)); }
+
+@keyframes battleResultPop {
+  0% { opacity: 0; transform: scale(.8); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+/* =================================================================
+   v2 restyle: iOS "Liquid Glass" settings sheet
+   Overrides for the director panel + control cluster only — the
+   on-stream look is untouched. Frosted, saturated blur materials
+   with hairline strokes and a specular top highlight; iOS-style
+   segmented tabs, grouped toggle lists, green switches, capsule
+   buttons and blue focus tints.
+   ================================================================= */
+
+:root {
+  --glass-bg: rgba(28, 28, 36, .55);
+  --glass-stroke: rgba(255, 255, 255, .14);
+  --glass-hairline: rgba(255, 255, 255, .08);
+  --glass-highlight: rgba(255, 255, 255, .26);
+  --glass-fill: rgba(255, 255, 255, .1);
+  --glass-fill-strong: rgba(255, 255, 255, .18);
+  --glass-well: rgba(0, 0, 0, .26);
+  --ios-blue: #0a84ff;
+  --ios-green: #30d158;
+  --ios-red: #ff453a;
+}
+
+/* ---- the sheet itself: frosted glass with a specular top edge ---- */
+
+#directorPanel {
+  background:
+    linear-gradient(rgba(255, 255, 255, .07), rgba(255, 255, 255, 0) 28%),
+    var(--glass-bg);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid var(--glass-stroke);
+  border-bottom: none;
+  border-radius: 1.6rem 1.6rem 0 0;
+  box-shadow:
+    inset 0 1px 0 var(--glass-highlight),
+    0 -12px 44px rgba(0, 0, 0, .55);
+}
+
+#panelHandle {
+  width: 2.4rem;
+  height: .32rem;
+  background: rgba(255, 255, 255, .32);
+  margin-top: .55rem;
+}
+
+#cleanModeRow { border-top: 1px solid var(--glass-hairline); }
+
+/* ---- tabs as iOS segmented controls: a recessed capsule track with a
+   raised glass "selected segment" ---- */
+
+.row.tabs {
+  background: var(--glass-well);
+  border: 1px solid var(--glass-hairline);
+  border-radius: .95rem;
+  padding: .16rem;
+  gap: .16rem;
+}
+
+.tab {
+  background: transparent;
+  border-radius: .78rem;
+  color: var(--fg);
+  transition: background .18s ease, transform .18s ease;
+}
+
+.tab.active {
+  background: linear-gradient(rgba(255, 255, 255, .1), rgba(255, 255, 255, 0) 55%), var(--glass-fill-strong);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 2px 10px rgba(0, 0, 0, .35);
+  color: #fff;
+}
+
+/* ---- text fields / selects: recessed glass wells, iOS blue focus ---- */
+
+.row label input,
+.row select {
+  background: var(--glass-well);
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: .85rem;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .28);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+
+.row label input:focus,
+.row select:focus {
+  outline: none;
+  border-color: rgba(10, 132, 255, .75);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .28), 0 0 0 3px rgba(10, 132, 255, .28);
+}
+
+.row label input[type="file"]::file-selector-button {
+  background: var(--glass-fill);
+  border: 1px solid var(--glass-hairline);
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16);
+}
+
+/* ---- toggles: grouped inset list (iOS Settings card) with hairline
+   separators and real iOS switches (green on-state) ---- */
+
+.row.toggles {
+  background: rgba(255, 255, 255, .06);
+  border: 1px solid var(--glass-hairline);
+  border-radius: 1.05rem;
+  padding: .15rem .8rem;
+  gap: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1);
+}
+
+.row.toggles .switch { padding: .35rem 0; }
+.row.toggles .switch + .switch { border-top: 1px solid var(--glass-hairline); }
+
+.switch { flex-direction: row-reverse; justify-content: space-between; }
+.switch span { flex: 1; }
+.inlineSwitch { flex-direction: row; justify-content: flex-start; }
+
+.switch input[type="checkbox"] {
+  width: 3.05rem;
+  height: 1.85rem;
+  background: rgba(120, 120, 128, .34);
+  border: 1px solid rgba(255, 255, 255, .06);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .2);
+  transition: background .25s ease;
+}
+
+.switch input[type="checkbox"]::before {
+  top: 50%;
+  left: .1rem;
+  width: 1.55rem;
+  height: 1.55rem;
+  background: linear-gradient(rgba(255, 255, 255, 1), rgba(240, 240, 245, 1));
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .35), 0 0 1px rgba(0, 0, 0, .2);
+  transform: translate(0, -50%);
+}
+
+.switch input[type="checkbox"]:checked { background: var(--ios-green); }
+.switch input[type="checkbox"]:checked::before { transform: translate(1.2rem, -50%); }
+
+/* ---- sliders: thin iOS track + big white thumb ---- */
+
+.row label input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 1.85rem;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.row label input[type="range"]::-webkit-slider-runnable-track {
+  height: .28rem;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--ios-blue), rgba(120, 120, 128, .38) 0) no-repeat;
+  background: rgba(120, 120, 128, .38);
+}
+
+.row label input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .4), 0 0 1px rgba(0, 0, 0, .25);
+  margin-top: -0.61rem;
+}
+
+.row label input[type="range"]::-moz-range-track {
+  height: .28rem;
+  border-radius: 999px;
+  background: rgba(120, 120, 128, .38);
+}
+
+.row label input[type="range"]::-moz-range-thumb {
+  width: 1.5rem;
+  height: 1.5rem;
+  border: none;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .4);
+}
+
+/* ---- buttons: glass capsules with a specular top edge; tinted glass
+   for primary / quick start / danger ---- */
+
+.trigBtn,
+.fullBtn {
+  background: linear-gradient(rgba(255, 255, 255, .09), rgba(255, 255, 255, 0) 55%), var(--glass-fill);
+  border: 1px solid var(--glass-stroke);
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18);
+  transition: transform .15s ease, filter .15s ease;
+}
+
+.trigBtn:active,
+.fullBtn:active,
+.tab:active { transform: scale(.96); filter: brightness(1.15); }
+
+.fullBtn.primary {
+  background: linear-gradient(rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 45%), rgba(10, 132, 255, .78);
+  border-color: rgba(255, 255, 255, .28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), 0 8px 22px rgba(10, 132, 255, .35);
+  color: #fff;
+}
+
+.quickStart {
+  background:
+    linear-gradient(rgba(255, 255, 255, .25), rgba(255, 255, 255, 0) 45%),
+    linear-gradient(135deg, rgba(255, 122, 24, .82), rgba(236, 72, 153, .82) 55%, rgba(124, 58, 237, .82));
+  background-size: 100% 100%, 200% 200%;
+  border: 1px solid rgba(255, 255, 255, .3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 8px 24px rgba(236, 72, 153, .35);
+  animation: quickStartGlow 3s ease infinite;
+}
+
+.trigBtn.danger,
+.fullBtn.danger {
+  background: linear-gradient(rgba(255, 255, 255, .1), rgba(255, 255, 255, 0) 50%), rgba(255, 69, 58, .26);
+  border-color: rgba(255, 69, 58, .55);
+  color: #ffb4ad;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2);
+}
+
+/* ---- streak readout as a small glass chip ---- */
+
+.streakReadout {
+  display: inline-block;
+  padding: .45rem .8rem;
+  background: var(--glass-fill);
+  border: 1px solid var(--glass-hairline);
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14);
+  color: var(--fg);
+}
+
+/* ---- on-stream control cluster gets the same material so the ⚙️
+   entry point matches the sheet it opens ---- */
+
+.ctrlBtn {
+  background: linear-gradient(rgba(255, 255, 255, .12), rgba(255, 255, 255, 0) 55%), rgba(30, 30, 40, .42);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(170%);
+  border: 1px solid var(--glass-stroke);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 6px 16px rgba(0, 0, 0, .35);
+}
+
+/* iOS list rows for switches: label text left, switch pinned right.
+   (.row label's column layout would otherwise stack them — this needs
+   the extra specificity of .row .switch to win.) */
+.row .switch {
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.row .switch span {
+  flex: 1;
+  text-align: left;
+  color: var(--fg);
+  font-size: .85rem;
+}
+
+.row .switch.inlineSwitch span { flex: none; }
+
+/* Switch-track fix: the generic .row label input field styling (44px
+   min-height, .85rem radius, inner padding, focus ring) leaks onto the
+   checkbox and turns the track into a tall rounded blob. Reset all of it
+   so the track is a true 49x30 iOS pill, with no focus ring on tap. */
+.row .switch input[type="checkbox"],
+.switch input[type="checkbox"] {
+  min-height: 0;
+  height: 1.85rem;
+  width: 3.05rem;
+  padding: 0;
+  border-radius: 999px;
+}
+
+.switch input[type="checkbox"]:focus {
+  outline: none;
+  border-color: rgba(255, 255, 255, .06);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .2);
+}
+
+/* Custom avatar photo: fills the story-ring circle (host chip) or the
+   battle-side emoji slot; always circular, cover-cropped. */
+.avatarImg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+#battleYouAvatar .avatarImg,
+#battleOppAvatar .avatarImg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+/* =================================================================
+   v2 additions: tap-zone editor, tone picker, platform skins
+   ================================================================= */
+
+/* small dim section label above a tabs row */
+.fieldLabel {
+  font-size: .72rem;
+  color: var(--fg-dim);
+  line-height: 1.35;
+}
+
+/* tab rows that are allowed to wrap onto multiple lines (7 tones, 9 zones) */
+.row.tabs.wrapTabs { flex-wrap: wrap; }
+.wrapTabs .tab { flex: 1 1 28%; }
+.wrapTabs .zoneTab { flex: 1 1 18%; min-width: 2.4rem; }
+
+/* zone message editor: same recessed glass well as the inputs */
+.row label textarea {
+  background: var(--glass-well);
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: .85rem;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .28);
+  color: var(--fg);
+  font: inherit;
+  font-size: .85rem;
+  padding: .6rem;
+  min-height: 5rem;
+  resize: none;
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+
+.row label textarea:focus {
+  outline: none;
+  border-color: rgba(10, 132, 255, .75);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .28), 0 0 0 3px rgba(10, 132, 255, .28);
+}
+
+/* ---- platform skins ------------------------------------------------
+   The layout is shared; each platform re-tints its signature elements
+   via the custom properties that already drive them (avatar ring, LIVE
+   pill, goal fill, accents) plus a couple of shape tweaks that make the
+   comment feed read like that app. Instagram is the untinted default. */
+
+/* TikTok: cyan/red duotone, red LIVE pill */
+#app[data-platform="tiktok"] {
+  --ig-ring: linear-gradient(135deg, #25f4ee, #fe2c55);
+  --ig-live: linear-gradient(135deg, #fe2c55, #ff575f);
+  --accent-1: #fe2c55;
+  --accent-2: #25f4ee;
+  --live-red: #fe2c55;
+}
+
+
+/* Twitch: all-in purple, boxier chat rows */
+#app[data-platform="twitch"] {
+  --ig-ring: linear-gradient(135deg, #9146ff, #772ce8);
+  --ig-live: linear-gradient(135deg, #e91916, #e91916);
+  --accent-1: #9146ff;
+  --accent-2: #bf94ff;
+  --live-red: #e91916;
+}
+
+
+#app[data-platform="twitch"] #liveBadge { border-radius: .2rem; }
+
+/* YouTube: red + white, squared LIVE tag, plainer chat like YT live */
+#app[data-platform="youtube"] {
+  --ig-ring: linear-gradient(135deg, #ffffff, #e5e5e5);
+  --ig-live: linear-gradient(135deg, #ff0033, #ff0033);
+  --accent-1: #ff0033;
+  --accent-2: #ff6d00;
+  --live-red: #ff0033;
+}
+
+#app[data-platform="youtube"] #liveBadge { border-radius: .2rem; }
+
+
+/* =================================================================
+   v2 restyle: authentic platform chrome
+   Base look below matches real Instagram Live (reference screenshot):
+   bare avatar + name + caret on the left, LIVE / viewer pill / X
+   clustered top-right, bubble-less two-line comments over the video,
+   outlined Comment composer with inline gift/share/heart, and the
+   "Buy a badge" support row. TikTok / Twitch / YouTube variants
+   override the signature differences per platform.
+   ================================================================= */
+
+/* ---- top chrome (Instagram base) ---- */
+
+#hostChip {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+  padding: 0;
+  gap: .45rem;
+}
+
+#avatarEmoji {
+  width: 1.95rem;
+  height: 1.95rem;
+  font-size: .95rem;
+  border: none;
+  background: rgba(255, 255, 255, .18);
+}
+
+.nameCaret { font-size: .5rem; opacity: .95; align-self: center; }
+
+#hostName { font-size: .85rem; font-weight: 700; }
+
+#topRightCluster {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  flex: none;
+}
+
+#liveBadge {
+  align-self: center;
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .03em;
+  padding: .26rem .55rem;
+  border-radius: .3rem;
+}
+
+#viewerChip {
+  background: rgba(40, 40, 40, .65);
+  border-radius: .45rem;
+  padding: .28rem .55rem;
+  font-size: .74rem;
+  box-shadow: none;
+}
+
+#closeBtn {
+  background: transparent;
+  box-shadow: none;
+  font-size: 1.35rem;
+  font-weight: 300;
+  width: 2.2rem;
+}
+
+/* follow/subscribe chip: hidden on Instagram, platform-tinted elsewhere */
+#followChip {
+  display: none;
+  align-items: center;
+  flex: none;
+  padding: .18rem .6rem;
+  border-radius: 999px;
+  font-size: .62rem;
+  font-weight: 700;
+  color: #fff;
+}
+
+#app[data-platform="tiktok"] #followChip { display: inline-flex; background: #fe2c55; }
+#app[data-platform="twitch"] #followChip { display: inline-flex; background: #9146ff; }
+#app[data-platform="youtube"] #followChip { display: inline-flex; background: #f00; }
+
+/* Instagram's solid magenta LIVE pill (the base gradient was off-brand) */
+:root { --ig-live: linear-gradient(135deg, #ff0064, #ff0064); }
+
+/* ---- comments feed (Instagram base: no bubbles, avatar + 2 lines) ---- */
+
+#commentsFeed > div {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: .12rem 0;
+  max-width: 100%;
+  align-items: flex-start;
+}
+
+.commentAvatar {
+  width: 1.9rem;
+  height: 1.9rem;
+  font-size: .8rem;
+  margin-right: .55em;
+  margin-top: .1rem;
+}
+
+.commentBody {
+  display: flex;
+  flex-direction: column;
+  gap: .06rem;
+  min-width: 0;
+}
+
+.nameLine { display: flex; align-items: center; gap: .3em; }
+
+#commentsFeed .name {
+  margin-right: 0;
+  color: #fff;
+  font-weight: 700;
+  font-size: .8rem;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .65);
+}
+
+#commentsFeed .text {
+  font-size: .8rem;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .65);
+}
+
+/* donation / raid / host-reply rows keep their highlight bubbles — they
+   are the prop's "money moments" and must pop against plain chat */
+#commentsFeed > .tier-small,
+#commentsFeed > .tier-medium,
+#commentsFeed > .tier-large,
+#commentsFeed > .raid,
+#commentsFeed > .hostReply {
+  padding: .35rem .6rem;
+  border-radius: .8rem;
+  max-width: 92%;
+}
+
+/* ---- bottom chrome (Instagram base) ---- */
+
+#fakeInput {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, .55);
+  padding: .68rem 1rem;
+}
+
+#fakeGiftBtn {
+  background: transparent;
+  box-shadow: none;
+  font-size: 1.3rem;
+}
+
+.barBtn {
+  width: var(--tap-min);
+  height: var(--tap-min);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  background: transparent;
+  box-shadow: none;
+  line-height: 1;
+}
+
+.heartGlyph { display: inline-flex; color: currentColor; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .35)); }
+.shareGlyph { font-size: 1.25rem; display: inline-block; transform: rotate(-45deg); }
+.barBtn #heartCount { font-size: .55rem; font-weight: 700; opacity: .9; }
+
+/* Instagram badge-support row above the composer */
+#supportRow {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--safe-b) + 3.9rem);
+  z-index: var(--z-chrome);
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .55rem calc(var(--safe-r) + .8rem) .1rem calc(var(--safe-l) + .8rem);
+  border-top: 1px solid rgba(255, 255, 255, .3);
+  font-size: .8rem;
+}
+
+#supportBuyBtn {
+  margin-left: auto;
+  flex: none;
+  background: rgba(255, 255, 255, .25);
+  border-radius: 999px;
+  padding: .38rem 1rem;
+  font-size: .8rem;
+  font-weight: 600;
+}
+
+/* comments sit above the support row on Instagram */
+#app[data-platform="instagram"] #commentsFeed { bottom: calc(var(--safe-b) + 6.6rem); }
+
+/* hearts rise along the right edge, Instagram-style */
+#heartsLayer > * { left: auto; right: 2rem; bottom: 18%; }
+
+/* donation message highlighted on the banner (config.showDonationText) */
+.bannerMsg {
+  display: block;
+  width: 100%;
+  margin-top: .2rem;
+  font-size: 1.02em;
+  font-weight: 800;
+  letter-spacing: .01em;
+  color: #ffe08a;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, .45);
+}
+
+#donationLayer > .tier-medium .bannerMsg { color: #5b2c00; text-shadow: none; }
+#donationLayer > .donationBanner { flex-wrap: wrap; display: flex; justify-content: center; }
+
+/* ---- TikTok: dark identity pill, pink Follow, bubbled chat ---- */
+
+#app[data-platform="tiktok"] #hostChip {
+  background: rgba(0, 0, 0, .45);
+  border-radius: 999px;
+  padding: .18rem .35rem .18rem .18rem;
+}
+
+#app[data-platform="tiktok"] #avatarEmoji {
+  border: 2px solid transparent;
+  background:
+    linear-gradient(var(--bg), var(--bg)) padding-box,
+    linear-gradient(135deg, #25f4ee, #fe2c55) border-box;
+}
+
+#app[data-platform="tiktok"] #commentsFeed > div {
+  background: rgba(0, 0, 0, .35);
+  border-radius: .6rem;
+  padding: .32rem .55rem;
+  max-width: 94%;
+}
+
+#app[data-platform="tiktok"] #commentsFeed .name {
+  color: rgba(255, 255, 255, .68);
+  font-weight: 600;
+}
+
+#app[data-platform="tiktok"] #fakeInput {
+  background: rgba(255, 255, 255, .14);
+  border: none;
+}
+
+/* ---- Twitch: purple accents, inline "name: message" chat, no avatars ---- */
+
+#app[data-platform="twitch"] .commentAvatar { display: none; }
+
+#app[data-platform="twitch"] #commentsFeed > div {
+  padding: .08rem 0;
+  display: block;
+}
+
+#app[data-platform="twitch"] .commentBody { display: inline; }
+#app[data-platform="twitch"] .nameLine { display: inline; margin-right: .35em; }
+
+#app[data-platform="twitch"] #commentsFeed .name {
+  color: var(--user-color, #bf94ff);
+  font-weight: 700;
+}
+
+#app[data-platform="twitch"] #commentsFeed .name::after { content: ":"; color: #fff; }
+#app[data-platform="twitch"] #commentsFeed .text { display: inline; }
+
+#app[data-platform="twitch"] #avatarEmoji { border: 2px solid #9146ff; }
+#app[data-platform="twitch"] #liveBadge { border-radius: .2rem; }
+#app[data-platform="twitch"] #fakeInput { background: rgba(255, 255, 255, .12); border: none; border-radius: .45rem; }
+
+/* ---- YouTube: red accents, plain inline chat with avatars, boxy input ---- */
+
+#app[data-platform="youtube"] #commentsFeed > div { padding: .1rem 0; }
+#app[data-platform="youtube"] .commentAvatar { width: 1.5rem; height: 1.5rem; font-size: .65rem; }
+#app[data-platform="youtube"] .commentBody { display: inline; }
+#app[data-platform="youtube"] .nameLine { display: inline; margin-right: .35em; }
+
+#app[data-platform="youtube"] #commentsFeed .name {
+  color: rgba(255, 255, 255, .62);
+  font-weight: 500;
+  font-size: .74rem;
+}
+
+#app[data-platform="youtube"] #commentsFeed .text { display: inline; }
+#app[data-platform="youtube"] #avatarEmoji { border: none; }
+#app[data-platform="youtube"] #liveBadge { border-radius: .2rem; }
+#app[data-platform="youtube"] #fakeInput { background: rgba(255, 255, 255, .12); border: none; border-radius: 999px; }
+
+/* =================================================================
+   v2 corrections: real verification seal + true Twitch mobile layout
+   ================================================================= */
+
+/* ---- verification seal: scalloped SVG badge, not a plain circle.
+   Tinted per platform through currentColor. ---- */
+
+#verifiedBadge {
+  width: auto;
+  height: auto;
+  background: transparent;
+  border-radius: 0;
+  display: inline-flex;
+  align-items: center;
+  color: #0095f6; /* Instagram blue */
+}
+
+#verifiedBadge svg { display: block; filter: drop-shadow(0 1px 1px rgba(0, 0, 0, .25)); }
+
+#app[data-platform="tiktok"] #verifiedBadge { color: #20d5ec; }
+#app[data-platform="twitch"] #verifiedBadge { color: #9146ff; }
+#app[data-platform="youtube"] #verifiedBadge { color: #9a9a9a; }
+
+/* ---- Twitch, done properly: on mobile Twitch does NOT overlay chat on
+   the camera. The video is a band at the top; below it sit the channel
+   info row and a solid-dark chat panel (#0e0e10) with colored usernames,
+   and a dark "Send a message" bar at the bottom. Rebuild that geometry
+   here — same DOM, different regions. ---- */
+
+#app[data-platform="twitch"] { background: #0e0e10; }
+
+/* the legibility scrims belong to overlay layouts only */
+#app[data-platform="twitch"]::before,
+#app[data-platform="twitch"]::after { content: none; }
+
+/* video band up top */
+#app[data-platform="twitch"] #videoBg {
+  inset: auto;
+  top: var(--safe-t);
+  left: 0;
+  right: 0;
+  height: 31dvh;
+  background: #000;
+}
+
+/* channel info chrome (host row, goal bar, stats, battle) below the video */
+#app[data-platform="twitch"] #topChrome {
+  top: calc(var(--safe-t) + 31dvh);
+  padding-top: .55rem;
+  border-top: 1px solid rgba(255, 255, 255, .06);
+}
+
+/* chat panel: full width, solid background context, no top fade mask */
+#app[data-platform="twitch"] #commentsFeed {
+  left: 0;
+  right: 0;
+  bottom: calc(var(--safe-b) + 3.9rem);
+  max-height: calc(100dvh - var(--safe-t) - 31dvh - 12.5rem);
+  padding: .5rem .8rem;
+  gap: .15rem;
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+
+/* pinned donor bar hugs the chat panel's top edge instead of floating */
+#app[data-platform="twitch"] #pinnedDonorBar { left: .8rem; }
+
+/* viewer count: Twitch's red presence dot + count, no chip */
+#app[data-platform="twitch"] #viewerChip {
+  background: transparent;
+  padding: .28rem .2rem;
+  gap: .35rem;
+  color: #ff8280;
+  font-weight: 700;
+}
+
+#app[data-platform="twitch"] .eyeIcon { display: none; }
+
+#app[data-platform="twitch"] #viewerChip::before {
+  content: "";
+  width: .5rem;
+  height: .5rem;
+  border-radius: 50%;
+  background: #eb0400;
+}
+
+/* dark message bar */
+#app[data-platform="twitch"] #bottomBar {
+  background: #0e0e10;
+  border-top: 1px solid rgba(255, 255, 255, .08);
+}
+
+#app[data-platform="twitch"] #fakeInput {
+  background: #26262c;
+  border: none;
+  border-radius: .5rem;
+}
+
+/* hearts rise over the video band, not over the chat panel */
+#app[data-platform="twitch"] #heartsLayer {
+  inset: auto;
+  top: var(--safe-t);
+  left: 0;
+  right: 0;
+  height: 31dvh;
+}
+
+#app[data-platform="twitch"] #heartsLayer > * { bottom: 8%; }
+
+/* =================================================================
+   Boot splash — plain CSS, no framework dependency (see index.html)
+   ================================================================= */
+
+#bootSplash {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  background: #050507;
+  color: rgba(255, 255, 255, .82);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+#bootRing {
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, .18);
+  border-top-color: #ec4899;
+  animation: bootSpin .8s linear infinite;
+}
+
+#bootLabel {
+  font-size: .85rem;
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+
+@keyframes bootSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* =================================================================
+   Platform-authentic donation presentation (comment row + banner)
+   ================================================================= */
+
+/* Twitch: Bits amount reads bold purple, matching cheer highlighting */
+.bitsAmt { color: #bf94ff; font-weight: 800; }
+
+/* Instagram badge banner: pink accent instead of the generic cash pill */
+#donationLayer > .platform-instagram {
+  background: linear-gradient(135deg, #d6249f, #ff5176);
+}
+
+/* Twitch cheer banner: purple accent, gem icon */
+#donationLayer > .platform-twitch {
+  background: linear-gradient(135deg, #772ce8, #9146ff);
+}
+
+/* TikTok gift banner: cyan/pink duotone accent */
+#donationLayer > .platform-tiktok {
+  background: linear-gradient(135deg, #25f4ee, #fe2c55);
+  color: #05100f;
+}
+
+/* ---- YouTube Super Chat card: a distinct full-width colored block in the
+   chat feed itself (not a floating banner) — the real app's signature
+   presentation for paid messages, colored by amount tier. ---- */
+
+#commentsFeed > .superChatCard {
+  display: flex;
+  align-items: flex-start;
+  width: 100%;
+  max-width: 100%;
+  padding: .5rem .65rem;
+  border-radius: .6rem;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
+}
+
+#commentsFeed > .superChatCard.tier-small { background: #1565c0; }
+#commentsFeed > .superChatCard.tier-medium { background: #f9a825; }
+#commentsFeed > .superChatCard.tier-large { background: #e65100; }
+
+#commentsFeed > .superChatCard .commentAvatar {
+  border: 1.5px solid rgba(255, 255, 255, .7);
+}
+
+.superChatBody {
+  display: flex;
+  flex-direction: column;
+  gap: .15rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.superChatHeader {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .5rem;
+}
+
+.superChatHeader .name {
+  font-weight: 700;
+  font-size: .78rem;
+  color: #fff;
+  text-shadow: none;
+}
+
+.superChatAmt {
+  flex: none;
+  font-weight: 800;
+  font-size: .82rem;
+  color: #fff;
+}
+
+.superChatBody .text {
+  color: rgba(255, 255, 255, .95);
+  text-shadow: none;
+  font-size: .8rem;
+}
+
+/* =================================================================
+   TikTok viewer avatar stack + YouTube like chip — both hidden by
+   default, shown only on their platform via data-platform
+   ================================================================= */
+
+#viewerAvatarStack {
+  display: none;
+  align-items: center;
+  flex: none;
+}
+
+.stackDot {
+  width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 50%;
+  border: 1.5px solid rgba(0, 0, 0, .55);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .3);
+}
+
+.stackDot + .stackDot { margin-left: -.5rem; }
+
+#app[data-platform="tiktok"] #viewerAvatarStack { display: flex; }
+
+#likeChip {
+  display: none;
+  align-items: center;
+  gap: .3rem;
+  background: rgba(40, 40, 40, .65);
+  border-radius: .45rem;
+  padding: .28rem .55rem;
+  font-size: .74rem;
+  font-weight: 600;
+  flex: none;
+}
+
+.likeIcon {
+  display: inline-flex;
+  flex: none;
+  color: currentColor;
+  opacity: .9;
+}
+
+#app[data-platform="youtube"] #likeChip { display: flex; }
+
+/* =================================================================
+   Phase C/D additions: follower goal bar, poll sticker, tap-zone
+   rehearsal overlay, starting-soon countdown, show-timeline editor,
+   battle series score, disabled-button dimming
+   ================================================================= */
+
+/* ---- follower goal bar: a second, slimmer bar under the donation goal,
+   same load-bearing positioned-ancestor note as #goalBar above ---- */
+
+#followerGoalBar {
+  position: relative;
+  flex: none;
+  height: 1.05rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .12);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  box-shadow: var(--chip-shadow);
+}
+
+#followerGoalFill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  background: linear-gradient(90deg, #22d3ee, #4ade80);
+  border-radius: inherit;
+  transition: width .6s ease;
+}
+
+#followerGoalLabel {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  text-align: center;
+  font-size: .58rem;
+  font-weight: 700;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .6);
+}
+
+/* ---- poll sticker: IG/TikTok question-sticker styling, a normal flow
+   child of #topChrome (see StreamView.tsx) ---- */
+
+#pollSticker {
+  flex: none;
+  align-self: center;
+  width: 82%;
+  max-width: 20rem;
+  background: rgba(20, 18, 26, .55);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, .25);
+  border-radius: 1rem;
+  padding: .55rem .7rem;
+  box-shadow: var(--chip-shadow);
+}
+
+#pollQuestion {
+  text-align: center;
+  font-weight: 700;
+  font-size: .8rem;
+  margin-bottom: .4rem;
+}
+
+#pollBar {
+  position: relative;
+  height: .5rem;
+  border-radius: 999px;
+  background: rgba(255, 122, 89, .55);
+  overflow: hidden;
+}
+
+#pollFillA {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 50%;
+  background: linear-gradient(90deg, var(--accent-1), var(--accent-2));
+  border-radius: inherit;
+  transition: width .6s ease;
+}
+
+#pollOptions {
+  display: flex;
+  justify-content: space-between;
+  margin-top: .35rem;
+  font-size: .68rem;
+  font-weight: 700;
+}
+
+/* ---- tap-zone rehearsal grid: director-only preview of the invisible
+   zones, visible while the panel is open and zones are armed ---- */
+
+#tapZoneRehearsal {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-controls);
+  display: grid;
+  pointer-events: none;
+}
+
+#tapZoneRehearsal.grid-2 { grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(2, 1fr); }
+#tapZoneRehearsal.grid-3 { grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(3, 1fr); }
+
+.rehearsalCell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .2rem;
+  border: 1px dashed rgba(255, 255, 255, .35);
+  background: rgba(0, 0, 0, .1);
+}
+
+.rehearsalIndex {
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: rgba(255, 255, 255, .75);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .6);
+}
+
+.rehearsalMode { font-size: .9rem; opacity: .8; }
+
+/* ---- "starting soon" countdown: full-screen, above everything ---- */
+
+#countdownOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .8rem;
+  background: rgba(5, 5, 7, .92);
+  color: #fff;
+  text-align: center;
+  padding: 0 1.5rem;
+}
+
+#countdownAvatar {
+  width: 4.5rem;
+  height: 4.5rem;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+  border: 2px solid transparent;
+  background:
+    linear-gradient(var(--bg), var(--bg)) padding-box,
+    var(--ig-ring) border-box;
+}
+
+#countdownName {
+  font-size: .95rem;
+  font-weight: 700;
+  opacity: .9;
+}
+
+#countdownNumber {
+  font-size: 4rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  background: linear-gradient(135deg, var(--accent-1), var(--accent-2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: countdownPulse .5s ease;
+}
+
+@keyframes countdownPulse {
+  0% { transform: scale(1.3); opacity: 0; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+/* ---- battle series score, tucked under the round timer ---- */
+
+#battleSeriesScore {
+  font-size: .8em;
+  opacity: .85;
+  font-weight: 600;
+}
+
+/* ---- show-timeline editor: one compact card per scripted step ---- */
+
+.timelineStep {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid var(--glass-hairline);
+  border-radius: .85rem;
+  padding: .55rem .6rem;
+}
+
+.timelineStepHeader { align-items: center; }
+
+.timelineTimeInput {
+  flex: none;
+  width: 4.5rem;
+}
+
+.removeStepBtn {
+  flex: none;
+  width: 2.4rem;
+  min-width: 0;
+  padding: 0;
+}
+
+/* ---- disabled buttons: dim instead of full opacity, still legible ---- */
+
+.trigBtn:disabled,
+.fullBtn:disabled {
+  opacity: .4;
+  pointer-events: none;
+}
+
+/* =================================================================
+   Twitch fixes: floating effects were still spanning the full app
+   height, so flying gifts / confetti could drift down through the
+   chat panel and visually collide with comment rows (a gift named
+   "Star" overlapping a commenter's name was the reported bug).
+   Donation/raid/host-reply rows were also keeping the rounded
+   floating-pill look from the overlay layouts, which reads as broken
+   next to Twitch's flat, full-width chat lines — real Twitch
+   highlights cheer/system messages with a tinted full-width row, not
+   a bubble.
+   ================================================================= */
+
+/* gifts + confetti confined to the video band, same box as hearts —
+   both layers already clip overflowing children (see their base
+   rules), so shrinking the box is enough to contain them. */
+#app[data-platform="twitch"] #giftsLayer,
+#app[data-platform="twitch"] #confettiLayer {
+  inset: auto;
+  top: var(--safe-t);
+  left: 0;
+  right: 0;
+  height: 31dvh;
+}
+
+/* flatten donation/raid/host-reply rows to match the flat, full-width
+   highlighted-line look of real Twitch chat instead of a floating
+   rounded pill — same tint colors, just inline geometry. */
+#app[data-platform="twitch"] #commentsFeed > .tier-small,
+#app[data-platform="twitch"] #commentsFeed > .tier-medium,
+#app[data-platform="twitch"] #commentsFeed > .tier-large,
+#app[data-platform="twitch"] #commentsFeed > .raid,
+#app[data-platform="twitch"] #commentsFeed > .hostReply {
+  max-width: 100%;
+  width: 100%;
+  border-radius: .3rem;
+  padding: .1rem .4rem;
+  box-shadow: none;
+  /* same plain entrance fade every other chat row gets, in place of
+     tier-large's shimmer/pulse — too busy for a flat chat line */
+  animation: commentEnter .25s ease-out both;
+}
+
+/* =================================================================
+   Remote viewing: viewer-side connecting/lost overlay, host-side
+   read-only watch-link field
+   ================================================================= */
+
+#viewerStatusOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  background: rgba(5, 5, 7, .9);
+  color: rgba(255, 255, 255, .85);
+  text-align: center;
+  padding: 0 1.5rem;
+}
+
+#viewerStatusText {
+  font-size: .85rem;
+  font-weight: 600;
+}
+
+#remoteWatchLinkField {
+  font-size: .72rem;
+  color: var(--fg-dim);
+  text-overflow: ellipsis;
+}
